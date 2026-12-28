@@ -1,9 +1,149 @@
 services:
   postgres:
-    image: 'postgres:latest'
+    image: postgres:16-alpine
+    container_name: banking-postgres
     environment:
-      - 'POSTGRES_DB=mydatabase'
-      - 'POSTGRES_PASSWORD=secret'
-      - 'POSTGRES_USER=myuser'
+      POSTGRES_USER: ${DB_USERNAME:-banking}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-banking_secret}
+      POSTGRES_DB: postgres
     ports:
-      - '5432'
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-banking}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: banking-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  auth-customer-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: auth-customer-service
+    container_name: banking-auth-customer-service
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/auth_db
+      DB_USERNAME: ${DB_USERNAME:-banking}
+      DB_PASSWORD: ${DB_PASSWORD:-banking_secret}
+      JWT_SECRET: ${JWT_SECRET:-banking-platform-super-secret-jwt-key-2026-change-in-production}
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  account-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: account-service
+    container_name: banking-account-service
+    environment:
+      SERVER_PORT: 8082
+      DB_URL: jdbc:postgresql://postgres:5432/account_db
+      DB_USERNAME: ${DB_USERNAME:-banking}
+      DB_PASSWORD: ${DB_PASSWORD:-banking_secret}
+      JWT_SECRET: ${JWT_SECRET:-banking-platform-super-secret-jwt-key-2026-change-in-production}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-banking-internal-service-key-2026}
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  transaction-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: transaction-service
+    container_name: banking-transaction-service
+    environment:
+      SERVER_PORT: 8083
+      DB_URL: jdbc:postgresql://postgres:5432/transaction_db
+      DB_USERNAME: ${DB_USERNAME:-banking}
+      DB_PASSWORD: ${DB_PASSWORD:-banking_secret}
+      ACCOUNT_SERVICE_URL: http://account-service:8082
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-guest}
+      JWT_SECRET: ${JWT_SECRET:-banking-platform-super-secret-jwt-key-2026-change-in-production}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-banking-internal-service-key-2026}
+    ports:
+      - "8083:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      account-service:
+        condition: service_started
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: notification-service
+    container_name: banking-notification-service
+    environment:
+      SERVER_PORT: 8084
+      DB_URL: jdbc:postgresql://postgres:5432/notification_db
+      DB_USERNAME: ${DB_USERNAME:-banking}
+      DB_PASSWORD: ${DB_PASSWORD:-banking_secret}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASS: ${RABBITMQ_PASS:-guest}
+      JWT_SECRET: ${JWT_SECRET:-banking-platform-super-secret-jwt-key-2026-change-in-production}
+    ports:
+      - "8084:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: api-gateway
+    container_name: banking-api-gateway
+    environment:
+      SERVER_PORT: 8080
+      AUTH_SERVICE_URL: http://auth-customer-service:8081
+      ACCOUNT_SERVICE_URL: http://account-service:8082
+      TRANSACTION_SERVICE_URL: http://transaction-service:8083
+      NOTIFICATION_SERVICE_URL: http://notification-service:8084
+      JWT_SECRET: ${JWT_SECRET:-banking-platform-super-secret-jwt-key-2026-change-in-production}
+    ports:
+      - "8080:8080"
+    depends_on:
+      - auth-customer-service
+      - account-service
+      - transaction-service
+      - notification-service
+
+volumes:
+  postgres_data:

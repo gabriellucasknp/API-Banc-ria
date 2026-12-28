@@ -1,0 +1,28 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: account-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/account_db}
+    username: ${DB_USERNAME:banking}
+    password: ${DB_PASSWORD:banking_secret}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:banking-platform-super-secret-jwt-key-2026-change-in-production}
+  internal:
+    api-key: ${INTERNAL_API_KEY:banking-internal-service-key-2026}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
